@@ -31,7 +31,7 @@ To release:
 
 Pushes that don't change `FW_VERSION` are built and checked but not published.
 
-Boards check their channel's `version.json` on startup, at the daily 04:00 restart, and when D1 is pressed. A newer version is downloaded over verified HTTPS, checked against its MD5, installed into the spare app slot, and the board restarts. The new version is kept only after it has reached the update server again. If it crashes or can't connect first, the bootloader returns to the previous version.
+Boards check their channel's `version.json` on startup, at the daily 04:00 restart, and when D1 is pressed. A newer version is downloaded over verified HTTPS, checked against its MD5, installed into the spare app slot, and the board restarts. The new version is kept only after it has reached the update server again. If it crashes or can't connect first, the bootloader returns to the previous version, and the board skips the failed version until a newer one is published.
 
 `OTA_BASE` in the sketch is built into every board. Changing the repo name, owner or Pages setup breaks updates for boards already deployed.
 
