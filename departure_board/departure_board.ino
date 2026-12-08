@@ -28,7 +28,7 @@
 EPaper epaper;
 
 // ================= settings =================
-const int   FW_VERSION = 5;                          // bump for every release; boards install any higher version
+const int   FW_VERSION = 6;                          // bump for every release; boards install any higher version
 const char* OTA_BASE   = "https://ccctttddd.github.io/tfl-eink-board/";
 const char* SETUP_AP   = "Departure-Board-Setup";
 const char* TZ_LONDON  = "GMT0BST,M3.5.0/1,M10.5.0";
@@ -461,9 +461,14 @@ void drawFooterLine(time_t now) {
   epaper.setFreeFont(&FreeSans9pt7b);
   epaper.setTextDatum(ML_DATUM);
   epaper.drawString(dateText(now) + "   |   Updated " + hhmm(now), MARGIN + 4, FOOTER_Y);
+  epaper.setTextFont(1);
+  epaper.setTextDatum(MR_DATUM);
+  String ver = "v" + String(FW_VERSION);
+  int verW = epaper.textWidth(ver);
+  epaper.drawString(ver, 800 - MARGIN - 4, FOOTER_Y + 2);
   if (failCount > 0) {
-    epaper.setTextDatum(MR_DATUM);
-    epaper.drawString(fitText("! " + String(lastErr), 420), 800 - MARGIN - 4, FOOTER_Y);
+    epaper.setFreeFont(&FreeSans9pt7b);
+    epaper.drawString(fitText("! " + String(lastErr), 400), 800 - MARGIN - 4 - verW - 12, FOOTER_Y);
   }
 }
 
