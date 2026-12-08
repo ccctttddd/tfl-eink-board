@@ -71,7 +71,7 @@ Panel epaper;
 Preferences prefs;
 
 // ================= settings =================
-const int   FW_VERSION = 12;                          // bump for every release; boards install any higher version
+const int   FW_VERSION = 13;                          // bump for every release; boards install any higher version
 const char* OTA_BASE   = "https://ccctttddd.github.io/tfl-eink-board/";   // stable; beta lives under beta/
 const char* SETUP_AP   = "Departure-Board-Setup";
 const char* TZ_LONDON  = "GMT0BST,M3.5.0/1,M10.5.0";
@@ -245,6 +245,39 @@ String withKey(String url) {
   return url;
 }
 
+// Hands the response body to the JSON parser, waiting for data that hasn't arrived yet.
+// (Reading the TLS stream directly gives up at once: data is often still on its way.)
+struct HttpBody {
+  NetworkClient& client;
+  int left;                                          // bytes still expected, -1 if unknown
+  uint8_t buf[512];
+  int pos = 0, len = 0;
+  HttpBody(NetworkClient& c, int size) : client(c), left(size) {}
+
+  int read() {
+    if (pos == len) {
+      if (left == 0) return -1;
+      unsigned long start = millis();
+      while (!client.available()) {
+        if (!client.connected() || millis() - start > 10000) return -1;
+        delay(2);
+      }
+      int n = client.read(buf, left > 0 ? min(left, (int)sizeof(buf)) : (int)sizeof(buf));
+      if (n <= 0) return -1;
+      if (left > 0) left -= n;
+      pos = 0;
+      len = n;
+    }
+    return buf[pos++];
+  }
+
+  size_t readBytes(char* out, size_t n) {
+    size_t i = 0;
+    for (int c; i < n && (c = read()) >= 0; i++) out[i] = c;
+    return i;
+  }
+};
+
 // TfL data is public and read-only, so its certificate isn't checked.
 bool fetchJson(const String& url, JsonDocument& doc, JsonDocument& filter, String& err) {
   WiFiClientSecure client;
@@ -256,7 +289,8 @@ bool fetchJson(const String& url, JsonDocument& doc, JsonDocument& filter, Strin
   int code = http.GET();
   bool ok = false;
   if (code == 200) {
-    DeserializationError e = deserializeJson(doc, http.getStream(), DeserializationOption::Filter(filter));
+    HttpBody body(http.getStream(), http.getSize());
+    DeserializationError e = deserializeJson(doc, body, DeserializationOption::Filter(filter));
     if (e) err = String("bad data from TfL (") + e.c_str() + ")";
     else ok = true;
   } else if (code == 429) {
@@ -378,8 +412,8 @@ void drawStopLetter(int cx, int cy, const char* letter) {
 }
 
 void drawCard(int x, int y, int w, int h) {
-  epaper.drawRoundRect(x, y, w, h, 12, TFT_BLACK);
-  epaper.drawRoundRect(x + 1, y + 1, w - 2, h - 2, 11, TFT_BLACK);
+  epaper.fillRoundRect(x, y, w, h, 12, TFT_BLACK);
+  epaper.fillRoundRect(x + 2, y + 2, w - 4, h - 4, 10, TFT_WHITE);
 }
 
 // Fits the status between left and right, shortening the wording if needed.
@@ -637,7 +671,7 @@ void drawInfo(time_t now) {
   for (String& l : lines) { epaper.drawString(fitText(l, 720), MARGIN + 20, y); y += 48; }
   epaper.setFreeFont(&FreeSans9pt7b);
   epaper.setTextDatum(ML_DATUM);
-  epaper.drawString("D1 refresh   |   D2 overview / buses   |   hold D4 5 s: forget Wi-Fi", MARGIN + 4, FOOTER_Y);
+  epaper.drawString("KEY1 refresh   |   KEY2 overview / buses   |   hold KEY3 5 s: forget Wi-Fi", MARGIN + 4, FOOTER_Y);
   show();
 }
 
@@ -937,7 +971,7 @@ void setup() {
   });
   if (!wm.autoConnect(SETUP_AP)) {
     Serial.println("[wifi] failed, restarting in 5 minutes");
-    messageScreen("No Wi-Fi", "Retrying in 5 minutes. Hold D4 for 5 s to set up Wi-Fi again.");
+    messageScreen("No Wi-Fi", "Retrying in 5 minutes. Hold KEY3 for 5 s to set up Wi-Fi again.");
     delay(300000);
     ESP.restart();
   }

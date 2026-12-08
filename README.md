@@ -8,12 +8,14 @@ Shows the next Northern line trains at Archway (southbound with their Bank / Cha
 
 TRMNL 7.5" (OG) DIY kit: Seeed XIAO ESP32-S3 Plus, 800x480 monochrome e-paper (UC8179). Powered over USB-C; the battery is only a backup. If the board is unplugged and the battery runs low, it shows "Please plug me in" and sleeps.
 
+The buttons are labelled KEY1, KEY2 and KEY3 on the board (D1, D2 and D4 in the code and serial log). The fourth is reset.
+
 | Button | Action |
 |---|---|
-| D1 | Refresh now and check for a software update |
-| D2 | Switch between overview and bus page |
-| D4 | Info screen for 2 minutes: Wi-Fi, last update, last error, battery, version |
-| D4 held 5 s | Forget Wi-Fi and open the setup hotspot `Departure-Board-Setup` |
+| KEY1 | Refresh now and check for a software update |
+| KEY2 | Switch between overview and bus page |
+| KEY3 | Info screen for 2 minutes: Wi-Fi, last update, last error, battery, version |
+| KEY3 held 5 s | Forget Wi-Fi and open the setup hotspot `Departure-Board-Setup` |
 
 ## Releases
 
@@ -26,12 +28,12 @@ To release:
 
 1. Make the change and increase `FW_VERSION` in `departure_board/departure_board.ino`.
 2. Push to `main`. The `build` workflow compiles it with pinned versions and publishes it to beta.
-3. The test board installs it within a day, or immediately when D1 is pressed. Let it run.
+3. The test board installs it within a day, or immediately when KEY1 is pressed. Let it run.
 4. Run the `promote` workflow (Actions → promote → Run workflow, enter the version). It copies the exact beta files to stable.
 
 Pushes that don't change `FW_VERSION` are built and checked but not published.
 
-Boards check their channel's `version.json` on startup, at the daily 04:00 restart, and when D1 is pressed. A newer version is downloaded over verified HTTPS, checked against its MD5, installed into the spare app slot, and the board restarts. The new version is kept only after it has reached the update server again. If it crashes or can't connect first, the bootloader returns to the previous version, and the board skips the failed version until a newer one is published.
+Boards check their channel's `version.json` on startup, at the daily 04:00 restart, and when KEY1 is pressed. A newer version is downloaded over verified HTTPS, checked against its MD5, installed into the spare app slot, and the board restarts. The new version is kept only after it has reached the update server again. If it crashes or can't connect first, the bootloader returns to the previous version, and the board skips the failed version until a newer one is published.
 
 `OTA_BASE` in the sketch is built into every board. Changing the repo name, owner or Pages setup breaks updates for boards already deployed.
 
