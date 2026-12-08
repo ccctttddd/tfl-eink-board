@@ -28,7 +28,7 @@
 EPaper epaper;
 
 // ================= settings =================
-const int   FW_VERSION = 4;                          // bump for every release; boards install any higher version
+const int   FW_VERSION = 5;                          // bump for every release; boards install any higher version
 const char* OTA_BASE   = "https://ccctttddd.github.io/tfl-eink-board/";
 const char* SETUP_AP   = "Departure-Board-Setup";
 const char* TZ_LONDON  = "GMT0BST,M3.5.0/1,M10.5.0";
