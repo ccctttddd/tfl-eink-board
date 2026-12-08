@@ -2,7 +2,7 @@
 
 E-ink London transport departure board with self-updating firmware.
 
-Shows the next Northern line trains at Archway (southbound with their Bank / Charing Cross branch), Overground trains at Upper Holloway and two nearby bus stops. When a line is disrupted, its card shows TfL's reason. Runs from USB power and stays awake, refreshing every minute (10 minutes overnight). Only the parts of the screen that change are redrawn, so it doesn't flash. A full refresh every few hours clears ghosting.
+Shows the next Northern line trains at Archway (southbound with their Bank / Charing Cross branch), Overground trains at Upper Holloway and two nearby bus stops. Each train card shows TfL's line status in its header; disruptions are white-on-black and shortened to fit where needed. Runs from USB power and stays awake, refreshing every minute (10 minutes overnight). Only the parts of the screen that change are redrawn, so it doesn't flash. A full refresh every few hours clears ghosting.
 
 ## Hardware
 
@@ -58,6 +58,7 @@ Per-board settings are typed into the serial monitor (115200 baud) and kept acro
 |---|---|
 | `channel beta` / `channel stable` | Release channel this board follows (default stable) |
 | `heartbeat <url>` / `heartbeat off` | Override the built-in healthchecks.io URL (the test board should use its own or `off`) |
+| `status <line> <status>` | Preview a status label until the next status fetch, e.g. `status suffragette Part Suspended` (`northern` or `suffragette`) |
 | `update` | Check for an update now |
 
 ## Monitoring

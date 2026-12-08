@@ -28,11 +28,37 @@
 #define HEALTHCHECK_URL ""
 #endif
 
-EPaper epaper;
+// Partial refresh that sends the panel both the previous and the new image for the window.
+// The library's updataPartial() resets the panel and sends only the new image, so the controller
+// compares against stale memory and leaves ghosted pixels behind.
+class Panel : public EPaper {
+public:
+  // x and w must be multiples of 8. oldFrame is what the panel currently shows.
+  void partial(const uint8_t* oldFrame, int x, int y, int w, int h) {
+#ifdef EPD_HORIZONTAL_MIRROR
+#error "Panel::partial() doesn't handle mirrored panels"
+#endif
+    EPD_WAKEUP_PARTIAL();
+    EPD_SET_WINDOW(x, y, x + w - 1, y + h - 1);
+    pushWindow(0x10, oldFrame, x, y, w, h);          // DTM1: old image
+    pushWindow(0x13, (const uint8_t*)getPointer(), x, y, w, h);   // DTM2: new image
+    EPD_UPDATE_PARTIAL();
+    EPD_SLEEP();
+  }
+
+private:
+  void pushWindow(uint8_t cmd, const uint8_t* frame, int x, int y, int w, int h) {
+    writecommand(cmd);
+    for (int row = y; row < y + h; row++)
+      for (int b = x / 8; b < (x + w) / 8; b++) writedata(frame[row * (800 / 8) + b]);
+  }
+};
+
+Panel epaper;
 Preferences prefs;
 
 // ================= settings =================
-const int   FW_VERSION = 7;                          // bump for every release; boards install any higher version
+const int   FW_VERSION = 9;                          // bump for every release; boards install any higher version
 const char* OTA_BASE   = "https://ccctttddd.github.io/tfl-eink-board/";   // stable; beta lives under beta/
 const char* SETUP_AP   = "Departure-Board-Setup";
 const char* TZ_LONDON  = "GMT0BST,M3.5.0/1,M10.5.0";
@@ -84,7 +110,6 @@ const int FOOTER_Y = 457;
 
 // ================= data =================
 struct Dep { String route; String dest; String platform; String dir; String towards; int secs; };
-struct LineStatus { String severity; String reason; };
 
 enum { L_ARCH_N, L_ARCH_S, L_OVG_GO, L_OVG_BK, L_BUS_A, L_BUS_B, NLISTS };
 enum { S_ARCH, S_OVG, S_BUS_A, S_BUS_B, NSOURCES };
@@ -106,7 +131,7 @@ String lastErr = "none";
 
 std::vector<Dep> lists[NLISTS];                      // last good data; secs relative to fetchedAt
 time_t fetchedAt[NSOURCES] = { 0 };
-LineStatus northern, suffragette;
+String northern, suffragette;                      // TfL status description, e.g. "Good Service"
 time_t statusAt = 0;
 
 String channel = "stable";                           // per board, in NVS; "beta" for the test board
@@ -145,35 +170,11 @@ String branchName(const Dep& d) {
   return t;
 }
 
-// Drops TfL's "NORTHERN LINE: " style prefix from a disruption reason.
-String cleanReason(String r) {
-  int colon = r.indexOf(": ");
-  if (colon > 0 && colon < 30) r = r.substring(colon + 2);
-  r.trim();
-  return r;
-}
-
 String fitText(String s, int maxW) {
   if (epaper.textWidth(s) <= maxW) return s;
   while (s.length() > 1 && epaper.textWidth(s + ".") > maxW) s.remove(s.length() - 1);
   s.trim();
   return s + ".";
-}
-
-// Word-wraps into at most maxLines lines; the last line is truncated to fit.
-std::vector<String> wrapText(const String& s, int maxW, int maxLines) {
-  std::vector<String> out;
-  String line, rest = s;
-  while (rest.length() && (int)out.size() < maxLines - 1) {
-    int sp = rest.indexOf(' ');
-    String word = sp < 0 ? rest : rest.substring(0, sp);
-    String trial = line.length() ? line + " " + word : word;
-    if (epaper.textWidth(trial) > maxW && line.length()) { out.push_back(line); line = ""; continue; }
-    line = trial;
-    rest = sp < 0 ? "" : rest.substring(sp + 1);
-  }
-  if (line.length() || rest.length()) out.push_back(fitText(line.length() && rest.length() ? line + " " + rest : line + rest, maxW));
-  return out;
 }
 
 String hhmm(time_t t) {
@@ -278,11 +279,48 @@ bool fetchArrivals(const char* stop, std::vector<Dep>& deps, String& err) {
   return true;
 }
 
+// TfL line status descriptions, most severe first. Problems are drawn white-on-black.
+// Each has up to three wordings, longest first; the longest that fits the card header is used.
+struct StatusLabel { const char* tfl; bool problem; const char* forms[3]; };
+const StatusLabel STATUS_LABELS[] = {
+  { "Closed",              true,  { "Closed" } },
+  { "Suspended",           true,  { "Suspended" } },
+  { "Part Suspended",      true,  { "Part suspended", "Part susp." } },
+  { "Planned Closure",     true,  { "Planned closure", "Closure" } },
+  { "Part Closure",        true,  { "Part closure", "Part closed" } },
+  { "Part Closed",         true,  { "Part closed" } },
+  { "Not Running",         true,  { "Not running", "No trains" } },
+  { "Severe Delays",       true,  { "Severe delays", "Sev. delays" } },
+  { "Reduced Service",     true,  { "Reduced service", "Reduced svc", "Reduced" } },
+  { "Bus Service",         true,  { "Bus service", "Bus svc" } },
+  { "Minor Delays",        true,  { "Minor delays", "Min. delays", "Delays" } },
+  { "Diverted",            true,  { "Diverted" } },
+  { "Change of frequency", true,  { "Change of frequency", "Freq. change", "Freq. chg." } },
+  { "Special Service",     true,  { "Special service", "Special svc" } },
+  { "Issues Reported",     true,  { "Issues reported", "Issues" } },
+  { "Service Closed",      false, { "Closed tonight", "Closed" } },   // normal after the last train
+  { "Information",         false, { "Information", "Info" } },
+  { "No Issues",           false, { "No issues" } },
+  { "Good Service",        false, { "Good service" } },
+};
+const int NSTATUS = sizeof(STATUS_LABELS) / sizeof(STATUS_LABELS[0]);
+const int UNKNOWN_STATUS_RANK = 14;                  // descriptions not in the table rank as a minor problem
+
+int statusIndex(const String& tfl) {
+  for (int i = 0; i < NSTATUS; i++) if (tfl.equalsIgnoreCase(STATUS_LABELS[i].tfl)) return i;
+  return -1;
+}
+
+int statusRank(const String& tfl) {
+  int i = statusIndex(tfl);
+  return i < 0 ? UNKNOWN_STATUS_RANK : i;
+}
+
+// A line can have several statuses at once (e.g. a planned closure and minor delays); keeps the worst.
 bool fetchLineStatus() {
   JsonDocument filter;
   filter[0]["id"] = true;
   filter[0]["lineStatuses"][0]["statusSeverityDescription"] = true;
-  filter[0]["lineStatuses"][0]["reason"] = true;
   JsonDocument doc;
   String err;
   if (!fetchJson(withKey("https://api.tfl.gov.uk/Line/northern,suffragette/Status"), doc, filter, err)) {
@@ -291,9 +329,13 @@ bool fetchLineStatus() {
   }
   for (JsonObject l : doc.as<JsonArray>()) {
     String id = l["id"] | "";
-    LineStatus s = { l["lineStatuses"][0]["statusSeverityDescription"] | "", cleanReason(l["lineStatuses"][0]["reason"] | "") };
-    if (id == "northern") northern = s;
-    if (id == "suffragette") suffragette = s;
+    String worst;
+    for (JsonObject st : l["lineStatuses"].as<JsonArray>()) {
+      String d = st["statusSeverityDescription"] | "";
+      if (d.length() && (!worst.length() || statusRank(d) < statusRank(worst))) worst = d;
+    }
+    if (id == "northern") northern = worst;
+    if (id == "suffragette") suffragette = worst;
   }
   return true;
 }
@@ -319,32 +361,43 @@ void drawCard(int x, int y, int w, int h) {
   epaper.drawRoundRect(x + 1, y + 1, w - 2, h - 2, 11, TFT_BLACK);
 }
 
-bool isGood(const LineStatus& s) { return s.severity.length() == 0 || s.severity.indexOf("Good") >= 0; }
-
-// Right-aligned at xr. Anything other than good service is drawn inverted.
-void drawStatusTag(int xr, int cy, const LineStatus& status) {
-  if (status.severity.length() == 0) return;
+// Fits the status between left and right, shortening the wording if needed.
+void drawStatusTag(int left, int right, int cy, const String& tfl) {
+  if (tfl.length() == 0) return;
+  int i = statusIndex(tfl);
+  bool problem = i < 0 || STATUS_LABELS[i].problem;
+  int pad = problem ? 12 : 0;
+  int room = right - left;
   epaper.setFreeFont(&FreeSans9pt7b);
   epaper.setTextDatum(MR_DATUM);
-  bool good = isGood(status);
-  String s = fitText(good ? String("Good service") : status.severity, 150);
-  if (good) {
+  String s = tfl;
+  if (i >= 0) {
+    for (const char* form : STATUS_LABELS[i].forms) {
+      if (!form) break;
+      s = form;
+      if (epaper.textWidth(s) + pad <= room) break;
+    }
+  }
+  s = fitText(s, room - pad);
+  if (!problem) {
     epaper.setTextColor(TFT_BLACK, TFT_WHITE);
-    epaper.drawString(s, xr, cy);
+    epaper.drawString(s, right, cy);
   } else {
     int w = epaper.textWidth(s);
-    epaper.fillRoundRect(xr - w - 16, cy - 13, w + 16, 26, 13, TFT_BLACK);
+    epaper.fillRoundRect(right - w - pad, cy - 13, w + pad, 26, 13, TFT_BLACK);
     epaper.setTextColor(TFT_WHITE, TFT_BLACK);
-    epaper.drawString(s, xr - 8, cy);
+    epaper.drawString(s, right - pad / 2, cy);
   }
 }
 
-void drawCardTitle(int x, int y, int w, const char* title) {
+// Returns the x where the title ends.
+int drawCardTitle(int x, int y, int w, const char* title) {
   epaper.setTextColor(TFT_BLACK, TFT_WHITE);
   epaper.setTextDatum(ML_DATUM);
   epaper.setFreeFont(&FreeSansBold12pt7b);
   epaper.drawString(title, x + 62, y + 26);
   epaper.drawFastHLine(x + 12, y + 48, w - 24, TFT_BLACK);
+  return x + 62 + epaper.textWidth(title);
 }
 
 // Label, then rows of large time with an optional caption underneath.
@@ -377,32 +430,19 @@ void drawTrainColumn(int x, int y, int w, int rows, const char* label, std::vect
 String destCaption(const Dep& d) { return cleanName(d.dest); }
 String branchCaption(const Dep& d) { return branchName(d); }
 
-// Disrupted lines give up their last row to the reason, wrapped over two lines.
-void drawTrainCard(int x, const char* title, const LineStatus& status,
+void drawTrainCard(int x, const char* title, const String& status,
                    const char* labelL, std::vector<Dep>& l, String (*capL)(const Dep&),
                    const char* labelR, std::vector<Dep>& r, String (*capR)(const Dep&),
                    bool haveData, time_t now) {
   int y = TRAIN_Y, w = CARD_W, h = TRAIN_H;
   drawCard(x, y, w, h);
   drawRoundel(x + 32, y + 26);
-  drawCardTitle(x, y, w, title);
-  drawStatusTag(x + w - 14, y + 26, status);
-  bool showReason = !isGood(status) && status.reason.length();
-  int rows = showReason ? ROWS_OVERVIEW - 1 : ROWS_OVERVIEW;
+  int titleEnd = drawCardTitle(x, y, w, title);
+  drawStatusTag(titleEnd + 8, x + w - 14, y + 26, status);
   int colW = (w - 24 - 12) / 2;
-  int colBottom = showReason ? y + h - 54 : y + h - 12;
-  drawTrainColumn(x + 14, y + 58, colW, rows, labelL, l, haveData, capL, now);
-  drawTrainColumn(x + 14 + colW + 12, y + 58, colW, rows, labelR, r, haveData, capR, now);
-  epaper.drawFastVLine(x + 12 + colW + 6, y + 60, colBottom - (y + 60), TFT_BLACK);
-  if (showReason) {
-    int by = y + h - 50;
-    epaper.drawFastHLine(x + 12, by, w - 24, TFT_BLACK);
-    epaper.setTextColor(TFT_BLACK, TFT_WHITE);
-    epaper.setTextDatum(TL_DATUM);
-    epaper.setFreeFont(&FreeSans9pt7b);
-    std::vector<String> lines = wrapText(status.reason, w - 28, 2);
-    for (int i = 0; i < (int)lines.size(); i++) epaper.drawString(lines[i], x + 14, by + 6 + i * 19);
-  }
+  drawTrainColumn(x + 14, y + 58, colW, ROWS_OVERVIEW, labelL, l, haveData, capL, now);
+  drawTrainColumn(x + 14 + colW + 12, y + 58, colW, ROWS_OVERVIEW, labelR, r, haveData, capR, now);
+  epaper.drawFastVLine(x + 12 + colW + 6, y + 60, h - 72, TFT_BLACK);
 }
 
 // Route badge, destination, time on the right.
@@ -487,7 +527,7 @@ void show() {
       for (int x = 0; x < stride; x++) if (a[x] != b[x]) { left = min(left, x); right = max(right, x); }
     }
     if (top < 0) return;
-    epaper.updataPartial(left * 8, top, (right - left + 1) * 8, bottom - top + 1);
+    epaper.partial(shownFrame, left * 8, top, (right - left + 1) * 8, bottom - top + 1);
     Serial.printf("[screen] partial refresh x=%d y=%d w=%d h=%d\n", left * 8, top, (right - left + 1) * 8, bottom - top + 1);
   }
   if (shownFrame) memcpy(shownFrame, frame, FRAME_BYTES);
@@ -806,6 +846,7 @@ void handleButtons() {
 // Serial commands, for setting up a board over USB:
 //   channel beta|stable    which release channel this board follows
 //   heartbeat <url>|off    override the compiled-in healthchecks.io URL for this board
+//   status <line> <status> preview a line status label, e.g. "status northern Severe Delays"
 //   update                 check for an update now
 void handleSerial() {
   static String line;
@@ -824,10 +865,20 @@ void handleSerial() {
       heartbeatUrl = url == "off" ? "" : url;
       prefs.putString("heartbeat", heartbeatUrl);
       Serial.println("[serial] heartbeat = " + (heartbeatUrl.length() ? heartbeatUrl : String("off")));
+    } else if (line.startsWith("status ")) {
+      // Preview a status label until the next real status fetch, e.g. "status northern Severe Delays".
+      String rest = line.substring(7);
+      int sp = rest.indexOf(' ');
+      String which = sp < 0 ? rest : rest.substring(0, sp), desc = sp < 0 ? "" : rest.substring(sp + 1);
+      if (which == "northern") northern = desc;
+      if (which == "suffragette") suffragette = desc;
+      statusAt = time(nullptr);
+      nextRefreshMs = 0;
+      Serial.println("[serial] " + which + " status = " + desc);
     } else if (line == "update") {
       checkForUpdate();
     } else if (line.length()) {
-      Serial.println("[serial] commands: channel beta|stable, heartbeat <url>|off, update");
+      Serial.println("[serial] commands: channel beta|stable, heartbeat <url>|off, status <line> <status>, update");
     }
     line = "";
   }
