@@ -2,54 +2,74 @@
 
 E-ink London transport departure board with self-updating firmware.
 
-Shows the next Northern line trains at Archway, Overground trains at Upper Holloway and two nearby bus stops, refreshing every 2 minutes (15 minutes overnight). Deep-sleeps between refreshes.
+Shows the next Northern line trains at Archway (southbound with their Bank / Charing Cross branch), Overground trains at Upper Holloway and two nearby bus stops. When a line is disrupted, its card shows TfL's reason. Runs from USB power and stays awake, refreshing every minute (10 minutes overnight). Only the parts of the screen that change are redrawn, so it doesn't flash. A full refresh every few hours clears ghosting.
 
 ## Hardware
 
-TRMNL 7.5" (OG) DIY kit: Seeed XIAO ESP32-S3 Plus, 800x480 monochrome e-paper (UC8179), battery.
+TRMNL 7.5" (OG) DIY kit: Seeed XIAO ESP32-S3 Plus, 800x480 monochrome e-paper (UC8179). Powered over USB-C; the battery is only a backup. If the board is unplugged and the battery runs low, it shows "Please plug me in" and sleeps.
 
 | Button | Action |
 |---|---|
-| D1 | Refresh now (also checks for a software update) |
+| D1 | Refresh now and check for a software update |
 | D2 | Switch between overview and bus page |
-| D4 | Info screen: Wi-Fi, last update, last error, battery, version |
+| D4 | Info screen for 2 minutes: Wi-Fi, last update, last error, battery, version |
 | D4 held 5 s | Forget Wi-Fi and open the setup hotspot `Departure-Board-Setup` |
 
-## Building
+## Releases
 
-- Arduino IDE 2 / arduino-cli, ESP32 core 4.0.0, board `XIAO_ESP32S3_Plus` (`esp32:esp32:XIAO_ESP32S3_Plus`), default partition scheme (two 2 MB app slots, needed for OTA).
-- Libraries: Seeed_GFX 2.0.3, ArduinoJson 7.4.3, WiFiManager 2.0.17.
-- Optional: copy `departure_board/secrets.h.example` to `departure_board/secrets.h` for a TfL app key and the heartbeat URL. Not committed, but compiled into the published firmware, so treat both as low-value.
+Two channels, both served from `docs/` by GitHub Pages at `https://ccctttddd.github.io/tfl-eink-board/`:
 
-USB upload:
+- **beta** (`docs/beta/`): followed by the test board.
+- **stable** (`docs/`): followed by every other board.
 
-```sh
-arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32S3_Plus departure_board
-arduino-cli upload  --fqbn esp32:esp32:XIAO_ESP32S3_Plus -p /dev/cu.usbmodem* departure_board
-```
+To release:
 
-The board is asleep most of the time and its USB port disappears. To upload, hold B, tap R, release B (bootloader mode), upload, then tap R.
+1. Make the change and increase `FW_VERSION` in `departure_board/departure_board.ino`.
+2. Push to `main`. The `build` workflow compiles it with pinned versions and publishes it to beta.
+3. The test board installs it within a day, or immediately when D1 is pressed. Let it run.
+4. Run the `promote` workflow (Actions → promote → Run workflow, enter the version). It copies the exact beta files to stable.
 
-## Releasing an update
+Pushes that don't change `FW_VERSION` are built and checked but not published.
 
-1. Increase `FW_VERSION` in `departure_board/departure_board.ino`.
-2. Run `tools/release.sh`. It builds into `docs/` (`firmware.bin`, `version.json`, `firmware-full.bin`, `manifest.json`).
-3. Commit and push. GitHub Pages serves `docs/` at `https://ccctttddd.github.io/tfl-eink-board/`.
-
-Boards read `version.json` on power-up, once a day, and when D1 is pressed. If it lists a higher version they download `firmware.bin` over verified HTTPS, check its MD5, install it into the spare app slot and restart.
-
-A new version is kept only once it has reached the update server again. If it crashes, can't connect, or sleeps before confirming, the bootloader returns to the previous version. So a broken release can't strand a board, as long as the previous version still updates normally.
+Boards check their channel's `version.json` on startup, at the daily 04:00 restart, and when D1 is pressed. A newer version is downloaded over verified HTTPS, checked against its MD5, installed into the spare app slot, and the board restarts. The new version is kept only after it has reached the update server again. If it crashes or can't connect first, the bootloader returns to the previous version.
 
 `OTA_BASE` in the sketch is built into every board. Changing the repo name, owner or Pages setup breaks updates for boards already deployed.
 
+### Build pins
+
+The workflow pins arduino-cli 1.6.0, ESP32 core 4.0.0, ArduinoJson 7.4.3, WiFiManager 2.0.17, and Seeed_GFX at commit `0dfdd71` (not a tagged release; its `library.properties` still says 2.0.3). Change them in `.github/workflows/build.yml` and test on the beta channel first.
+
+Repository secrets used by the build: `HEALTHCHECK_URL`, and optionally `TFL_APP_KEY`. They end up inside the published firmware, so treat both as low-value.
+
+## Setting up a board
+
+Local builds use the same script as CI. Locally they need the versions above installed, and optionally `departure_board/secrets.h` (see `secrets.h.example`).
+
+```sh
+tools/build.sh
+arduino-cli upload --fqbn esp32:esp32:XIAO_ESP32S3_Plus -p /dev/cu.usbmodem* --input-dir build/compile departure_board
+```
+
+If the port doesn't appear, hold B, tap R, release B (bootloader mode).
+
+Per-board settings are typed into the serial monitor (115200 baud) and kept across updates:
+
+| Command | Effect |
+|---|---|
+| `channel beta` / `channel stable` | Release channel this board follows (default stable) |
+| `heartbeat <url>` / `heartbeat off` | Override the built-in healthchecks.io URL (the test board should use its own or `off`) |
+| `update` | Check for an update now |
+
 ## Monitoring
 
-With `HEALTHCHECK_URL` set, the board pings [healthchecks.io](https://healthchecks.io) at most hourly. The ping body carries the version, failure count, last error, Wi-Fi signal and battery voltage. After 15 failed refreshes in a row it pings `/fail` instead. Suggested check settings: period 1 hour, grace 3 hours.
+Each board pings its healthchecks.io URL hourly. The ping body carries the version, channel, failure count, last error, Wi-Fi signal, battery voltage, free heap and uptime. After 15 failed refreshes in a row it pings `/fail` instead. Suggested check settings: period 1 hour, grace 3 hours.
+
+A watchdog restarts the board if it hangs for 3 minutes, and it restarts itself if Wi-Fi has been down for 10 minutes.
 
 ## Recovery
 
-If OTA can't help (corrupted flash, a release that broke updating itself), the board can be reinstalled from the web installer at `https://ccctttddd.github.io/tfl-eink-board/`. It uses Chrome or Edge over USB, and the page explains the steps for a non-technical person.
+If an update can't fix the board (corrupted flash, or a release that broke updating itself), reinstall it from the web installer at `https://ccctttddd.github.io/tfl-eink-board/`. It works over USB in Chrome or Edge, and the page explains the steps for a non-technical person.
 
 ## Serial log
 
-115200 baud. Each wake logs tagged lines (`[wake]`, `[wifi]`, `[ota]`, `[tfl]`, `[heartbeat]`, `[sleep]`). Set `DEBUG_SERIAL_WAIT` to `true` to catch the start of each wake from a computer.
+115200 baud. Tagged lines: `[wifi]`, `[ota]`, `[tfl]`, `[screen]`, `[button]`, `[heartbeat]`, `[battery]`.
