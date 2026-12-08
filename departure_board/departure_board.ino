@@ -71,7 +71,7 @@ Panel epaper;
 Preferences prefs;
 
 // ================= settings =================
-const int   FW_VERSION = 11;                          // bump for every release; boards install any higher version
+const int   FW_VERSION = 12;                          // bump for every release; boards install any higher version
 const char* OTA_BASE   = "https://ccctttddd.github.io/tfl-eink-board/";   // stable; beta lives under beta/
 const char* SETUP_AP   = "Departure-Board-Setup";
 const char* TZ_LONDON  = "GMT0BST,M3.5.0/1,M10.5.0";
@@ -158,9 +158,17 @@ const size_t FRAME_BYTES = 800 * 480 / 8;
 
 volatile bool btnFlag[3] = { false, false, false };
 const int BTN_PINS[3] = { BTN_REFRESH, BTN_VIEW, BTN_INFO };
-void IRAM_ATTR onBtn0() { btnFlag[0] = true; }
-void IRAM_ATTR onBtn1() { btnFlag[1] = true; }
-void IRAM_ATTR onBtn2() { btnFlag[2] = true; }
+// A press is a fall after 50 ms of quiet, so contact bounce on release doesn't count as another.
+// It's remembered even if the button is let go while the board is busy.
+volatile uint32_t btnEdgeMs[3] = { 0, 0, 0 };
+void IRAM_ATTR buttonEdge(int i) {
+  uint32_t ms = millis();
+  if (!digitalRead(BTN_PINS[i]) && ms - btnEdgeMs[i] > 50) btnFlag[i] = true;
+  btnEdgeMs[i] = ms;
+}
+void IRAM_ATTR onBtn0() { buttonEdge(0); }
+void IRAM_ATTR onBtn1() { buttonEdge(1); }
+void IRAM_ATTR onBtn2() { buttonEdge(2); }
 
 // ================= helpers =================
 String cleanName(String s) {
@@ -841,7 +849,8 @@ void handleButtons() {
       if (i == 2 && millis() - t >= HOLD_FORGET_MS) forgetWifi();
       delay(20);
     }
-    if (millis() - t < 30) continue;                 // bounce
+    delay(60);
+    btnFlag[i] = false;                              // the contacts bouncing on release aren't a second press
     time_t now = time(nullptr);
     if (i == 0) {
       Serial.println("[button] D1: refresh and check for updates");
@@ -959,9 +968,9 @@ void setup() {
     }
   }
 
-  attachInterrupt(digitalPinToInterrupt(BTN_REFRESH), onBtn0, FALLING);
-  attachInterrupt(digitalPinToInterrupt(BTN_VIEW), onBtn1, FALLING);
-  attachInterrupt(digitalPinToInterrupt(BTN_INFO), onBtn2, FALLING);
+  attachInterrupt(digitalPinToInterrupt(BTN_REFRESH), onBtn0, CHANGE);
+  attachInterrupt(digitalPinToInterrupt(BTN_VIEW), onBtn1, CHANGE);
+  attachInterrupt(digitalPinToInterrupt(BTN_INFO), onBtn2, CHANGE);
 }
 
 void loop() {
