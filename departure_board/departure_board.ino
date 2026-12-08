@@ -39,7 +39,7 @@ public:
 #error "Panel::partial() doesn't handle mirrored panels"
 #endif
     EPD_WAKEUP_PARTIAL();
-    EPD_SET_WINDOW(x, y, x + w - 1, y + h - 1);
+    setWindow(x, y, x + w - 1, y + h - 1);
     pushWindow(0x10, oldFrame, x, y, w, h);          // DTM1: old image
     pushWindow(0x13, (const uint8_t*)getPointer(), x, y, w, h);   // DTM2: new image
     EPD_UPDATE_PARTIAL();
@@ -47,6 +47,19 @@ public:
   }
 
 private:
+  // Same commands as the library's EPD_SET_WINDOW, which subtracts 1 from the low byte of each end
+  // coordinate: that drops the window's bottom row (left uncleared) and wraps when the low byte is 0.
+  void setWindow(int x1, int y1, int x2, int y2) {
+    writecommand(0x50); writedata(0xA9); writedata(0x07);   // border and data interval, as the library
+    writecommand(0x91);                                     // partial mode in
+    writecommand(0x90);                                     // partial window, end coordinates inclusive
+    writedata(x1 >> 8); writedata(x1 & 0xFF);
+    writedata(x2 >> 8); writedata(x2 & 0xFF);
+    writedata(y1 >> 8); writedata(y1 & 0xFF);
+    writedata(y2 >> 8); writedata(y2 & 0xFF);
+    writedata(0x01);                                        // scan inside and outside the window
+  }
+
   void pushWindow(uint8_t cmd, const uint8_t* frame, int x, int y, int w, int h) {
     writecommand(cmd);
     for (int row = y; row < y + h; row++)
@@ -58,7 +71,7 @@ Panel epaper;
 Preferences prefs;
 
 // ================= settings =================
-const int   FW_VERSION = 9;                          // bump for every release; boards install any higher version
+const int   FW_VERSION = 10;                          // bump for every release; boards install any higher version
 const char* OTA_BASE   = "https://ccctttddd.github.io/tfl-eink-board/";   // stable; beta lives under beta/
 const char* SETUP_AP   = "Departure-Board-Setup";
 const char* TZ_LONDON  = "GMT0BST,M3.5.0/1,M10.5.0";
