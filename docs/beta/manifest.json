@@ -1,6 +1,6 @@
 {
   "name": "Departure board",
-  "version": "10",
+  "version": "11",
   "new_install_prompt_erase": true,
   "builds": [
     { "chipFamily": "ESP32-S3", "parts": [
